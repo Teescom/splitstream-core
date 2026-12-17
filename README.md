@@ -120,9 +120,9 @@ to `main`. A second workflow (`.github/workflows/malware-scan.yml`) runs
 ## Storage design
 
 `Admin`, `Oracle`, `Token`, `CreditedTotal`, `VestingReserved` and
-`DepositsPaused` live in **instance** storage; the instance TTL is bumped on *every* state-changing
-entry point, not just the admin-gated ones, because a lapsed instance is
-unreachable at all. `CycleData`, `CycleClaimed`, `CycleClaimedTotal`,
+`DepositsPaused` live in **instance** storage; the instance TTL is bumped on
+*every* state-changing entry point, not just the admin-gated ones, because a
+lapsed instance is unreachable at all. `CycleData`, `CycleClaimed`, `CycleClaimedTotal`,
 `Balance`, `FixedShares`, `Vesting` and `SweepRequest` live in **persistent**
 storage; every write extends the entry TTL in the same call
 (`storage::bump_persistent`) — a missing `extend_ttl` is the classic Soroban bug
