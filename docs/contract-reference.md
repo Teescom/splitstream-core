@@ -6,7 +6,7 @@ renumbered.
 
 ## Public functions
 
-23 public functions: 14 state-changing, 9 read-only views. Events are emitted
+25 public functions: 14 state-changing, 11 read-only views. Events are emitted
 through `Events::publish` with a topic tuple and a data payload; the payload is
 `()` unless noted.
 
@@ -36,6 +36,7 @@ through `Events::publish` with a topic tuple and a data payload; the payload is
 | `get_total_credited` | none | — → `i128` | Sum of every contributor's outstanding pull-payment balance. | — |
 | `get_vesting_reserved` | none | — → `i128` | Outstanding vesting liability, `sum(total - claimed)`. | — |
 | `get_available_funds` | none | — → `i128` | Token balance minus both liabilities, floored at zero. The cap on `execute_sweep`. | — |
+| `get_next_sweep_at` | none | — → `Option<u64>` | Earliest ledger timestamp at which the pending sweep can execute, or `None` when no request is pending (never requested, cancelled or executed). Read-only: no writes and no TTL bump. Clients should call this view instead of duplicating the timelock constant. | — |
 
 ## Event schema for indexers
 
@@ -216,7 +217,7 @@ TTL additions:
 | 7 | `InvalidProof` | Proof does not match the stored root or leaf encoding. | Rebuild the proof from the current manifest. | Client |
 | 8 | `InsufficientBalance` | No claimable balance to withdraw. | Claim first or check `get_balance`. | Client |
 | 9 | `InvalidShareTotal` | Fixed shares do not sum to 10,000 bps. | Fix the share list. | Maintainer |
-| 10 | `SweepNotReady` | 72h sweep timelock has not elapsed. | Wait until `requested_at + 259_200`. | Maintainer |
+| 10 | `SweepNotReady` | 72h sweep timelock has not elapsed. | Wait until the timestamp returned by `get_next_sweep_at()`. | Maintainer |
 | 11 | `NoSweepPending` | No sweep request exists. | Call `request_sweep` first. | Maintainer |
 | 12 | `InvalidAmount` | Amount is zero, negative or otherwise invalid. | Send a positive integer amount. | Client |
 | 13 | `ClaimsNotYetOpen` | 24h challenge window has not elapsed. | Wait until `posted_at + 86_400`. | Client |

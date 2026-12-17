@@ -144,7 +144,10 @@ t=0 request_sweep -> pending
 
 `InsufficientFreeFunds` is the liability cap: `CreditedTotal` (all pull-payment
 balances) plus `VestingReserved` (`sum(total - claimed)`) are reserved, so a
-sweep can only move free funds. Storage TTL matters here: the pending request is
+sweep can only move free funds. `get_next_sweep_at()` returns the earliest
+executable timestamp while a request is pending and `None` after
+`execute_sweep` or `cancel_sweep`, so clients show a countdown from the view
+instead of duplicating the timelock constant. Storage TTL matters here: the pending request is
 persistent (`SweepRequest`) because temporary storage's ~1-day Mainnet maximum
 TTL is shorter than the 72-hour timelock. The state diagram complements the
 [sequence diagram](#sequence-diagrams); see the

@@ -708,6 +708,73 @@ mod fixed_vesting_sweep {
             Err(Ok(SplitStreamError::InvalidAmount))
         );
     }
+
+    #[test]
+    fn next_sweep_at_is_none_without_a_pending_request() {
+        let t = setup();
+        // Never requested.
+        assert_eq!(t.client().get_next_sweep_at(), None);
+
+        // Cancelled request returns None.
+        t.env.ledger().set_timestamp(500);
+        t.client().request_sweep(&t.oracle, &100);
+        assert_eq!(
+            t.client().get_next_sweep_at(),
+            Some(500 + SWEEP_TIMELOCK_SECS)
+        );
+        t.client().cancel_sweep();
+        assert_eq!(t.client().get_next_sweep_at(), None);
+    }
+
+    #[test]
+    fn next_sweep_at_matches_executable_boundary() {
+        let t = setup();
+        fund_vault(&t, 10_000);
+        t.env.ledger().set_timestamp(1_000_000);
+        t.client().request_sweep(&t.oracle, &2_500);
+        let ready_at = Some(1_000_000 + SWEEP_TIMELOCK_SECS);
+        assert_eq!(t.client().get_next_sweep_at(), ready_at);
+
+        // Read-only: the view emits no events.
+        assert!(t
+            .env
+            .events()
+            .all()
+            .filter_by_contract(&t.contract_id)
+            .events()
+            .is_empty());
+
+        // One second before the returned timestamp the sweep is still locked.
+        t.env
+            .ledger()
+            .set_timestamp(1_000_000 + SWEEP_TIMELOCK_SECS - 1);
+        assert_eq!(t.client().get_next_sweep_at(), ready_at);
+        assert_eq!(
+            t.client().try_execute_sweep(),
+            Err(Ok(SplitStreamError::SweepNotReady))
+        );
+
+        // Exactly at the returned timestamp it executes, then returns None.
+        t.env
+            .ledger()
+            .set_timestamp(1_000_000 + SWEEP_TIMELOCK_SECS);
+        t.client().execute_sweep();
+        assert_eq!(t.client().get_next_sweep_at(), None);
+    }
+
+    #[test]
+    fn next_sweep_at_follows_overwritten_request() {
+        let t = setup();
+        t.env.ledger().set_timestamp(1_000_000);
+        t.client().request_sweep(&t.oracle, &1_000);
+        // Overwriting restarts the timelock from the new requested_at.
+        t.env.ledger().set_timestamp(1_000_010);
+        t.client().request_sweep(&t.admin, &2_000);
+        assert_eq!(
+            t.client().get_next_sweep_at(),
+            Some(1_000_010 + SWEEP_TIMELOCK_SECS)
+        );
+    }
 }
 mod solvency {
     use super::*;

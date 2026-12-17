@@ -329,6 +329,15 @@ impl SplitStreamVault {
         storage::get_credited_total(&env)
     }
 
+    /// Earliest ledger timestamp at which the pending sweep can execute
+    /// (`requested_at + SWEEP_TIMELOCK_SECS`), or `None` when no request is
+    /// pending (never requested, cancelled, or already executed). Read-only:
+    /// no storage writes and no TTL bump. Clients should call this view rather
+    /// than duplicating the timelock constant.
+    pub fn get_next_sweep_at(env: Env) -> Option<u64> {
+        sweep::next_sweep_at(&env)
+    }
+
     /// Amount still owed under vesting schedules (`sum(total - claimed)`).
     pub fn get_vesting_reserved(env: Env) -> i128 {
         storage::get_vesting_reserved(&env)

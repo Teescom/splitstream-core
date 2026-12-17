@@ -82,6 +82,18 @@ pub(crate) fn execute_sweep(env: &Env) -> Result<(), SplitStreamError> {
     Ok(())
 }
 
+/// Earliest ledger timestamp at which the pending sweep can execute:
+/// `requested_at + SWEEP_TIMELOCK_SECS`. Returns `None` when there is no
+/// pending request (never requested, cancelled, or already executed).
+///
+/// Read-only: no storage writes and no TTL bump. Clients should call this view
+/// instead of hardcoding the timelock constant.
+pub(crate) fn next_sweep_at(env: &Env) -> Option<u64> {
+    storage::get_sweep_request(env)
+        .ok()
+        .map(|request| request.requested_at.saturating_add(SWEEP_TIMELOCK_SECS))
+}
+
 /// Cancel any pending sweep request. Idempotent — no error when none is
 /// pending, and no event is emitted because no state changes.
 pub(crate) fn cancel_sweep(env: &Env) -> Result<(), SplitStreamError> {
