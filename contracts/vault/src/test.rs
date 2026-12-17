@@ -258,6 +258,121 @@ mod deposit_claims {
         );
     }
 }
+mod deposits_paused {
+    use super::*;
+    use crate::types::EVENT_DEPOSITS_PAUSED_CHANGED;
+
+    #[test]
+    fn set_deposits_paused_blocks_deposits_and_emits_event() {
+        let t = setup();
+        t.sac().mint(&t.admin, &10_000);
+
+        t.client().set_deposits_paused(&true);
+        assert_eq!(
+            t.env.events().all().filter_by_contract(&t.contract_id),
+            vec![
+                &t.env,
+                (
+                    t.contract_id.clone(),
+                    (Symbol::new(&t.env, EVENT_DEPOSITS_PAUSED_CHANGED), true,).into_val(&t.env),
+                    ().into_val(&t.env),
+                )
+            ]
+        );
+        assert_eq!(
+            t.client().try_deposit(&t.admin, &1_000),
+            Err(Ok(SplitStreamError::DepositsPaused))
+        );
+        assert_eq!(t.token_balance(&t.contract_id), 0);
+
+        // Unpausing restores deposits and emits the false transition.
+        t.client().set_deposits_paused(&false);
+        assert_eq!(
+            t.env.events().all().filter_by_contract(&t.contract_id),
+            vec![
+                &t.env,
+                (
+                    t.contract_id.clone(),
+                    (Symbol::new(&t.env, EVENT_DEPOSITS_PAUSED_CHANGED), false,).into_val(&t.env),
+                    ().into_val(&t.env),
+                )
+            ]
+        );
+        t.client().deposit(&t.admin, &1_000);
+        assert_eq!(t.token_balance(&t.contract_id), 1_000);
+    }
+
+    #[test]
+    fn pause_does_not_block_claims_withdrawals_vesting_or_sweeps() {
+        let t = setup();
+        fund_vault(&t, 10_000);
+        let (root, claims) =
+            build_manifest(&t.env, &[(t.admin.clone(), 400), (t.oracle.clone(), 600)]);
+        t.client().post_cycle_root(&1, &root, &1_000);
+        t.env.ledger().set_timestamp(CHALLENGE_WINDOW_SECS);
+        t.client().set_deposits_paused(&true);
+
+        // Claims and withdrawals keep working while deposits are paused.
+        t.client()
+            .credit_claim(&t.admin, &1, &400, proof_for(&claims, &t.admin));
+        assert_eq!(t.client().get_balance(&t.admin), 400);
+        t.client().withdraw(&t.admin);
+        assert_eq!(t.token_balance(&t.admin), 400);
+
+        // Vesting creation and claims keep working.
+        t.env.ledger().set_sequence_number(100);
+        t.client().create_vesting(&t.oracle, &1_000, &100);
+        t.env.ledger().set_sequence_number(200);
+        assert_eq!(t.client().claim_vested(&t.oracle), 1_000);
+
+        // Sweeps keep working.
+        t.env.ledger().set_timestamp(1_000_000);
+        t.client().request_sweep(&t.oracle, &500);
+        t.env
+            .ledger()
+            .set_timestamp(1_000_000 + SWEEP_TIMELOCK_SECS);
+        t.client().execute_sweep();
+        assert_eq!(t.token_balance(&t.oracle), 1_500);
+
+        // Deposits stay blocked until the switch is cleared.
+        assert_eq!(
+            t.client().try_deposit(&t.admin, &1),
+            Err(Ok(SplitStreamError::DepositsPaused))
+        );
+        t.client().set_deposits_paused(&false);
+        t.client().deposit(&t.admin, &1);
+        assert_eq!(t.token_balance(&t.contract_id), 8_101);
+    }
+
+    #[test]
+    fn deposits_paused_flag_is_in_instance_storage_and_survives_a_bump() {
+        let t = setup();
+        use crate::storage::{DataKey, INSTANCE_TTL_LEDGERS};
+        let ttl = || {
+            t.env
+                .as_contract(&t.contract_id, || t.env.storage().instance().get_ttl())
+        };
+        t.sac().mint(&t.admin, &100);
+
+        t.client().set_deposits_paused(&true);
+        let stored = t.env.as_contract(&t.contract_id, || {
+            t.env
+                .storage()
+                .instance()
+                .get::<DataKey, bool>(&DataKey::DepositsPaused)
+        });
+        assert_eq!(stored, Some(true));
+        assert!(ttl() >= INSTANCE_TTL_LEDGERS);
+
+        // Another admin-gated call bumps the instance TTL; the flag stays set.
+        t.client().cancel_sweep();
+        assert!(ttl() >= INSTANCE_TTL_LEDGERS);
+        assert_eq!(
+            t.client().try_deposit(&t.admin, &50),
+            Err(Ok(SplitStreamError::DepositsPaused))
+        );
+    }
+}
 mod merkle_tests {
     use super::*;
 
@@ -1021,6 +1136,27 @@ mod auth {
     }
 
     #[test]
+    fn set_deposits_paused_requires_admin_not_oracle() {
+        let (env, client, admin, oracle) = auth_env();
+        let contract_id = client.address.clone();
+        let args: Vec<Val> = (true,).into_val(&env);
+
+        // Oracle's auth must not authorize the admin-gated incident switch.
+        mock_one(
+            &env,
+            &contract_id,
+            &oracle,
+            "set_deposits_paused",
+            args.clone(),
+        );
+        assert!(client.try_set_deposits_paused(&true).is_err());
+
+        // Admin's auth authorizes it.
+        mock_one(&env, &contract_id, &admin, "set_deposits_paused", args);
+        client.set_deposits_paused(&true);
+    }
+
+    #[test]
     fn credit_claim_requires_the_contributor() {
         let (env, client, admin, oracle) = auth_env();
         let contract_id = client.address.clone();
@@ -1129,6 +1265,11 @@ mod cycle_root_and_ttl {
         client.credit_claim(&contributor, &8, &100, proof);
         assert!(ttl() >= INSTANCE_TTL_LEDGERS);
         client.withdraw(&contributor);
+        assert!(ttl() >= INSTANCE_TTL_LEDGERS);
+
+        client.set_deposits_paused(&true);
+        assert!(ttl() >= INSTANCE_TTL_LEDGERS);
+        client.set_deposits_paused(&false);
         assert!(ttl() >= INSTANCE_TTL_LEDGERS);
     }
 }

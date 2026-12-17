@@ -55,8 +55,10 @@ The vault holds pooled funds in a single SEP-41 token. Actors and trust
 boundaries:
 
 - **Admin** — governance: initializes the vault, replaces cycle roots within
-  the dispute window, configures fixed shares, creates vesting schedules, and
-  requests/executes/cancels sweeps. A compromised admin key cannot instantly
+  the dispute window, configures fixed shares, creates vesting schedules,
+  requests/executes/cancels sweeps, and can pause new deposits via
+  `set_deposits_paused` for incident response (claims, withdrawals, vesting and
+  sweeps stay live). A compromised admin key cannot instantly
   drain the pool: sweeps are subject to a 72-hour timelock, and the admin
   cannot override the oracle's dispute window (root replacement is admin-only
   but bounded by the 24h window and one-replacement rule).
@@ -126,6 +128,37 @@ boundaries:
   leave dust in the vault; it is swept or re-distributed in later cycles.
 - The challenge window and sweep timelock are measured in ledger **timestamps**
   (seconds), not ledger sequence numbers, per the spec.
+
+## Incident response runbook
+
+### Stopping new deposits (bad depositor key, rogue inflow, incident)
+
+`set_deposits_paused(bool)` (admin auth) is the narrow incident switch: it stops
+new funds from entering the vault without freezing anything already owed.
+While paused, `deposit` returns `DepositsPaused` (20) and the deposit event is
+not emitted. The flag lives in instance storage alongside the
+admin/oracle/token config, so instance TTL bumps extend it; it defaults to
+`false` and only the admin can flip it. Every transition emits
+`deposits_paused_changed(paused)`.
+
+Claims (`credit_claim`), withdrawals (`withdraw`), vesting (`create_vesting`,
+`claim_vested`) and sweeps (`request_sweep`, `execute_sweep`, `cancel_sweep`)
+all continue to work while deposits are paused — the switch only gates the
+`deposit` entry point.
+
+1. Pause deposits: call `set_deposits_paused(true)`; confirm the
+   `deposits_paused_changed(true)` event and that `deposit` returns
+   `DepositsPaused`.
+2. Investigate off-chain. To stop a pending or suspected sweep, use
+   `cancel_sweep()`; the 72-hour timelock remains the control on admin-initiated
+   sweeps.
+3. Resume: call `set_deposits_paused(false)`; confirm the
+   `deposits_paused_changed(false)` event and that a small `deposit` succeeds.
+
+The pause is deliberately not a withdrawal freeze: it cannot stop contributors
+from claiming or withdrawing what they are owed. See the
+[contract reference](docs/contract-reference.md#public-functions) for the
+function and error tables.
 
 ## Secret scanning
 

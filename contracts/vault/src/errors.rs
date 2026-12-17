@@ -45,4 +45,6 @@ pub enum SplitStreamError {
     InsufficientFreeFunds = 18,
     /// Claims for this cycle would exceed the posted `total_amount`.
     CycleTotalExceeded = 19,
+    /// Deposits are paused for incident response; new deposits are rejected.
+    DepositsPaused = 20,
 }

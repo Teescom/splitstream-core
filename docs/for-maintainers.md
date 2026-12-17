@@ -7,6 +7,18 @@ The admin and oracle addresses are set once in `initialize` and cannot be
 changed: this contract has no rotation function for either key, and no function
 to change the settlement token. Treat both keys as permanent for a deployment.
 
+## Pausing deposits during an incident
+
+```rust
+set_deposits_paused(paused: bool)   // admin auth
+```
+
+The narrow incident switch: while paused, `deposit` fails with `DepositsPaused`
+(20). Claims, withdrawals, vesting and sweeps keep working. The flag is stored
+in instance storage and only the admin can flip it; each change emits
+`deposits_paused_changed(paused)`. See the
+[SECURITY.md incident runbook](../SECURITY.md#incident-response-runbook).
+
 ## Configuring fixed-share waterfalls
 
 ```rust

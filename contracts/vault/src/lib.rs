@@ -86,10 +86,15 @@ impl SplitStreamVault {
     }
 
     /// Deposit pooled funds into the vault from `from` via the token contract.
+    /// Rejected with `DepositsPaused` while the incident switch is on; claims,
+    /// withdrawals, vesting and sweeps are unaffected by the switch.
     pub fn deposit(env: Env, from: Address, amount: i128) -> Result<(), SplitStreamError> {
         let token = storage::get_token(&env)?;
         from.require_auth();
         storage::bump_instance(&env);
+        if storage::get_deposits_paused(&env) {
+            return Err(SplitStreamError::DepositsPaused);
+        }
         if amount <= 0 {
             return Err(SplitStreamError::InvalidAmount);
         }
@@ -100,6 +105,24 @@ impl SplitStreamVault {
 
         env.events()
             .publish((Symbol::new(&env, EVENT_DEPOSIT), from.clone(), amount), ());
+        Ok(())
+    }
+
+    /// Pause or unpause new deposits for incident response (admin-gated). Only
+    /// `deposit` is affected — claims, withdrawals, vesting and sweeps keep
+    /// working while paused. The flag lives in instance storage, so
+    /// `bump_instance` extends it with the rest of the config; emits
+    /// `deposits_paused_changed(paused)`.
+    pub fn set_deposits_paused(env: Env, paused: bool) -> Result<(), SplitStreamError> {
+        let admin = storage::get_admin(&env)?;
+        admin.require_auth();
+        storage::bump_instance(&env);
+        storage::set_deposits_paused(&env, paused);
+
+        env.events().publish(
+            (Symbol::new(&env, EVENT_DEPOSITS_PAUSED_CHANGED), paused),
+            (),
+        );
         Ok(())
     }
 

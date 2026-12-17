@@ -6,14 +6,15 @@ renumbered.
 
 ## Public functions
 
-25 public functions: 14 state-changing, 11 read-only views. Events are emitted
+26 public functions: 15 state-changing, 11 read-only views. Events are emitted
 through `Events::publish` with a topic tuple and a data payload; the payload is
 `()` unless noted.
 
 | Function | Auth | Parameters | Behavior | Event |
 |---|---|---|---|---|
 | `initialize` | admin | `admin: Address, oracle: Address, token: Address` | One-time setup. Stores admin, oracle and the SEP-41 token in instance storage; bumps instance TTL. | `initialized(admin, oracle, token)` |
-| `deposit` | `from` | `from: Address, amount: i128` | Pulls `amount` of the token from `from` into the vault. Rejects `amount <= 0` with `InvalidAmount`. | `deposit(from, amount)` |
+| `deposit` | `from` | `from: Address, amount: i128` | Pulls `amount` of the token from `from` into the vault. Rejects with `DepositsPaused` while the incident switch is on (checked before the amount), and `amount <= 0` with `InvalidAmount`. | `deposit(from, amount)` |
+| `set_deposits_paused` | admin | `paused: bool` | Incident switch that blocks new deposits. Claims, withdrawals, vesting and sweeps are unaffected. The flag lives in instance storage and survives instance TTL bumps. Bumps instance TTL. | `deposits_paused_changed(paused)` |
 | `post_cycle_root` | oracle | `cycle_id: u64, root: BytesN<32>, total_amount: i128` | Posts a cycle's manifest root. One post per cycle; rejects a repeat with `CycleAlreadyPosted`. Starts the challenge window at the current ledger timestamp. | `cycle_posted(cycle_id, root, total_amount)` |
 | `challenge_and_replace_root` | admin | `cycle_id: u64, new_root: BytesN<32>, new_total_amount: i128` | Replaces a cycle root once, inside the 24h window. Preserves `posted_at`. See [protocol mechanics](protocol-mechanics.md#the-challenge-window). | `cycle_root_replaced(cycle_id, new_root, new_total_amount)` |
 | `credit_claim` | contributor | `contributor: Address, cycle_id: u64, amount: i128, proof: Vec<BytesN<32>>` | Verifies the Merkle proof against the current root and credits the pull-payment balance. Rejects claims before the window closes, double claims, bad proofs, and cumulative claims above the cycle's `total_amount` (`CycleTotalExceeded`). Sets `claims_started`, locking the root. Bumps instance TTL. | `claim_credited(contributor, cycle_id, amount)` |
@@ -47,6 +48,7 @@ payload is `()`. The table matches the event snapshot tests in `test.rs`.
 |---|---|---|---|
 | `initialized` | `admin, oracle, token` | none | `initialize` |
 | `deposit` | `from, amount` | none | `deposit` |
+| `deposits_paused_changed` | `paused` | none | `set_deposits_paused` |
 | `cycle_posted` | `cycle_id, root, total_amount` | none | `post_cycle_root` |
 | `cycle_root_replaced` | `cycle_id, new_root, new_total_amount` | none | `challenge_and_replace_root` |
 | `claim_credited` | `contributor, cycle_id, amount` | none | `credit_claim` |
@@ -78,11 +80,12 @@ Notes:
   `total_amount`, so a root whose leaves sum higher than the posted total cannot
   over-pay.
 - Instance TTL is bumped by every state-changing function: `initialize`,
-  `deposit`, `post_cycle_root`, `challenge_and_replace_root`, `credit_claim`,
-  `withdraw`, `configure_fixed_shares`, `distribute_fixed`,
-  `admin_distribute_fixed`, `create_vesting`, `claim_vested`, `request_sweep`,
-  `execute_sweep`, `cancel_sweep`. A lapsed instance makes every entry point
-  unreachable, including reads, so no hot path may skip the bump.
+  `deposit`, `set_deposits_paused`, `post_cycle_root`,
+  `challenge_and_replace_root`, `credit_claim`, `withdraw`,
+  `configure_fixed_shares`, `distribute_fixed`, `admin_distribute_fixed`,
+  `create_vesting`, `claim_vested`, `request_sweep`, `execute_sweep`,
+  `cancel_sweep`. A lapsed instance makes every entry point unreachable,
+  including reads, so no hot path may skip the bump.
 - `get_available_funds` reads the token contract and needs `Token` to be set;
   before `initialize` it returns `0`.
 - `get_total_credited` and `get_vesting_reserved` are the liability ledger the
@@ -97,7 +100,7 @@ site uses the constant. Topic strings are frozen ABI:
 `EVENT_CYCLE_ROOT_REPLACED`, `EVENT_CLAIM_CREDITED`, `EVENT_WITHDRAWN`,
 `EVENT_FIXED_SHARES_CONFIGURED`, `EVENT_FIXED_DISTRIBUTED`,
 `EVENT_VESTING_CREATED`, `EVENT_VESTED_CLAIMED`, `EVENT_SWEEP_REQUESTED`,
-`EVENT_SWEEP_EXECUTED`, `EVENT_SWEEP_CANCELLED`.
+`EVENT_SWEEP_EXECUTED`, `EVENT_SWEEP_CANCELLED`, `EVENT_DEPOSITS_PAUSED_CHANGED`.
 
 Example client check: `get_claim_context(1, contributor)` returns `root`,
 `claims_open`, `claimed` and `balance` in one simulation. Before this view a
@@ -106,7 +109,7 @@ client needed separate calls to `get_cycle_info`, `has_claimed` and
 
 ## Errors
 
-`SplitStreamError` has 19 variants. Variants 1–19 are the complete enum.
+`SplitStreamError` has 20 variants. Variants 1–20 are the complete enum.
 
 | Code | Variant | Meaning |
 |---|---|---|
@@ -129,6 +132,7 @@ client needed separate calls to `get_cycle_info`, `has_claimed` and
 | 17 | `NoVestingSchedule` | The contributor has no vesting schedule to claim against. |
 | 18 | `InsufficientFreeFunds` | The sweep would take funds reserved for credited balances or vesting. |
 | 19 | `CycleTotalExceeded` | Claims for this cycle would exceed the posted `total_amount`. |
+| 20 | `DepositsPaused` | Deposits are paused for incident response; new deposits are rejected. |
 
 `Unauthorized` (3) is declared but no function returns it: authorization is
 enforced by `require_auth`, which aborts the invocation rather than returning an
@@ -172,13 +176,15 @@ pub enum DataKey {
     FixedShares,                  // persistent
     Vesting(Address),             // persistent
     SweepRequest,                 // persistent
+    DepositsPaused,               // instance
 }
 ```
 
-**Instance** — `Admin`, `Oracle`, `Token`, `CreditedTotal`, `VestingReserved`.
-Small, always needed, and read by nearly every call. Bumped to
-`INSTANCE_TTL_LEDGERS = 6_311_520` (~1 year at 5s ledgers) via
-`storage::bump_instance`, from every state-changing function.
+**Instance** — `Admin`, `Oracle`, `Token`, `CreditedTotal`, `VestingReserved`
+and `DepositsPaused`. Small, always needed, and read by nearly every call.
+Bumped to `INSTANCE_TTL_LEDGERS = 6_311_520` (~1 year at 5s ledgers) via
+`storage::bump_instance`, from every state-changing function. `DepositsPaused`
+defaults to `false` when absent and is written only by `set_deposits_paused`.
 
 **Persistent** — everything else. Each write extends the entry to
 `PERSISTENT_TTL_LEDGERS = 535_680` (~31 days at 5s) in the same call, via
@@ -204,7 +210,7 @@ TTL additions:
 
 ## Error troubleshooting
 
-`SplitStreamError` discriminants 1-19 are frozen ABI.
+`SplitStreamError` discriminants 1-20 are frozen ABI.
 
 | Code | Variant | Cause | Action | Owner |
 |---|---|---|---|---|
@@ -227,6 +233,7 @@ TTL additions:
 | 17 | `NoVestingSchedule` | Contributor has no vesting schedule. | Admin must call `create_vesting`. | Maintainer |
 | 18 | `InsufficientFreeFunds` | Sweep exceeds `balance - credited - reserved`. | Lower the sweep or settle liabilities first. | Maintainer |
 | 19 | `CycleTotalExceeded` | Claims exceed the cycle's `total_amount`. | Challenge the root inside the window or post a new cycle. | Maintainer |
+| 20 | `DepositsPaused` | New deposits are paused for incident response. | Wait until the admin calls `set_deposits_paused(false)`. | Maintainer |
 
 The script `scripts/check_error_docs.py` checks this table covers every variant
 and discriminant in `contracts/vault/src/errors.rs`.
@@ -240,6 +247,7 @@ and discriminant in `contracts/vault/src/errors.rs`.
 | `Token` | instance | `initialize` | `INSTANCE_TTL_LEDGERS` |
 | `CreditedTotal` | instance | balance writes in `storage.rs` | `INSTANCE_TTL_LEDGERS` |
 | `VestingReserved` | instance | `create_vesting`, `claim_vested` | `INSTANCE_TTL_LEDGERS` |
+| `DepositsPaused` | instance | `set_deposits_paused` | `INSTANCE_TTL_LEDGERS` |
 | `CycleData(u64)` | persistent | `post_cycle_root`, `challenge_and_replace_root`, `credit_claim` | `PERSISTENT_TTL_LEDGERS` |
 | `CycleClaimed(u64, Address)` | persistent | `credit_claim` | `PERSISTENT_TTL_LEDGERS` |
 | `CycleClaimedTotal(u64)` | persistent | `credit_claim` | `PERSISTENT_TTL_LEDGERS` |

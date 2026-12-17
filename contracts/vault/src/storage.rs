@@ -1,8 +1,9 @@
 //! Typed storage access for `SplitStreamVault`.
 //!
 //! Storage layout:
-//! - `Admin`, `Oracle`, `Token` live in **instance** storage and are small and
-//!   always-needed; their TTL is bumped on every admin-gated call.
+//! - `Admin`, `Oracle`, `Token` and the `DepositsPaused` incident switch live
+//!   in **instance** storage and are small and always-needed; their TTL is
+//!   bumped on every admin-gated call.
 //! - `CycleData`, `CycleClaimed`, `Balance`, `FixedShares`, `Vesting` and
 //!   `SweepRequest` live in **persistent** storage and have their TTL extended
 //!   on every write — a missing `extend_ttl` here is a classic Soroban bug
@@ -47,6 +48,8 @@ pub enum DataKey {
     Vesting(Address),
     /// Pending sweep request — persistent storage (see module docs).
     SweepRequest,
+    /// Incident switch that blocks new deposits — instance storage.
+    DepositsPaused,
 }
 
 /// TTL target for the contract instance and code, in ledgers (~1 year at 5s).
@@ -106,6 +109,22 @@ pub fn get_token(env: &Env) -> Result<Address, SplitStreamError> {
 
 pub fn set_token(env: &Env, token: &Address) {
     env.storage().instance().set(&DataKey::Token, token);
+}
+
+/// Whether new deposits are paused for incident response. Defaults to false
+/// when never set; lives in instance storage so `bump_instance` extends it.
+pub fn get_deposits_paused(env: &Env) -> bool {
+    env.storage()
+        .instance()
+        .get::<DataKey, bool>(&DataKey::DepositsPaused)
+        .unwrap_or(false)
+}
+
+/// Set the incident switch that blocks new deposits.
+pub fn set_deposits_paused(env: &Env, paused: bool) {
+    env.storage()
+        .instance()
+        .set(&DataKey::DepositsPaused, &paused);
 }
 
 /// Total of every contributor's outstanding pull-payment balance.
