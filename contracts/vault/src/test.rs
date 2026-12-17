@@ -585,6 +585,60 @@ mod fixed_vesting_sweep {
     }
 
     #[test]
+    fn configure_fixed_shares_emits_count_and_total_bps() {
+        use crate::types::EVENT_FIXED_SHARES_CONFIGURED;
+        let t = setup();
+        let shares = vec![
+            &t.env,
+            (t.admin.clone(), 5_000_u32),
+            (t.oracle.clone(), 3_000_u32),
+            (t.contract_id.clone(), 2_000_u32),
+        ];
+        t.client().configure_fixed_shares(&shares);
+        assert_eq!(
+            t.env.events().all().filter_by_contract(&t.contract_id),
+            vec![
+                &t.env,
+                (
+                    t.contract_id.clone(),
+                    (
+                        Symbol::new(&t.env, EVENT_FIXED_SHARES_CONFIGURED),
+                        3_u32,
+                        10_000_u64,
+                    )
+                        .into_val(&t.env),
+                    shares.clone().into_val(&t.env),
+                )
+            ]
+        );
+        // The stored share format is unchanged.
+        assert_eq!(t.client().get_fixed_shares(), shares);
+    }
+
+    #[test]
+    fn rejected_configure_fixed_shares_emits_nothing() {
+        let t = setup();
+        let bad = vec![
+            &t.env,
+            (t.admin.clone(), 5_000_u32),
+            (t.oracle.clone(), 5_001_u32),
+        ];
+        assert_eq!(
+            t.client().try_configure_fixed_shares(&bad),
+            Err(Ok(SplitStreamError::InvalidShareTotal))
+        );
+        assert!(t
+            .env
+            .events()
+            .all()
+            .filter_by_contract(&t.contract_id)
+            .events()
+            .is_empty());
+        // Nothing was stored either.
+        assert!(t.client().get_fixed_shares().is_empty());
+    }
+
+    #[test]
     fn distribute_fixed_credits_basis_point_shares() {
         let t = setup();
         let shares = vec![

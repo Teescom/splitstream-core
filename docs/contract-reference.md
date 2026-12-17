@@ -19,7 +19,7 @@ through `Events::publish` with a topic tuple and a data payload; the payload is
 | `challenge_and_replace_root` | admin | `cycle_id: u64, new_root: BytesN<32>, new_total_amount: i128` | Replaces a cycle root once, inside the 24h window. Preserves `posted_at`. See [protocol mechanics](protocol-mechanics.md#the-challenge-window). | `cycle_root_replaced(cycle_id, new_root, new_total_amount)` |
 | `credit_claim` | contributor | `contributor: Address, cycle_id: u64, amount: i128, proof: Vec<BytesN<32>>` | Verifies the Merkle proof against the current root and credits the pull-payment balance. Rejects claims before the window closes, double claims, bad proofs, and cumulative claims above the cycle's `total_amount` (`CycleTotalExceeded`). Sets `claims_started`, locking the root. Bumps instance TTL. | `claim_credited(contributor, cycle_id, amount)` |
 | `withdraw` | contributor | `contributor: Address` | Pays out the full claimable balance. Zeroes the stored balance and drops the `CreditedTotal` liability before the token transfer (checks-effects-interactions). Rejects an empty balance with `InsufficientBalance`. Bumps instance TTL. | `withdrawn(contributor, balance)` |
-| `configure_fixed_shares` | admin | `shares: Vec<(Address, u32)>` | Validates and stores the basis-point share list. Rejects a sum other than 10 000 with `InvalidShareTotal`. Bumps instance TTL. | `fixed_shares_configured(shares)`; data payload is the share list, topic is the bare symbol |
+| `configure_fixed_shares` | admin | `shares: Vec<(Address, u32)>` | Validates and stores the basis-point share list. Rejects a sum other than 10 000 with `InvalidShareTotal`, emitting nothing. Bumps instance TTL. | `fixed_shares_configured(count, total_bps)`; `count` and `total_bps` are computed from the list, data payload is the share list |
 | `distribute_fixed` | oracle | `amount: i128` | Credits each recipient `amount * bps / 10_000`. Rejects `amount <= 0` with `InvalidAmount`. Empty share list is a no-op. Bumps instance TTL. | `fixed_distributed(address, share)` once per recipient |
 | `admin_distribute_fixed` | admin | `amount: i128` | Same body, event and errors as `distribute_fixed`; only the authorization differs. Bumps instance TTL. | `fixed_distributed(address, share)` once per recipient |
 | `create_vesting` | admin | `contributor: Address, total: i128, duration_ledgers: u32` | Creates or re-creates a linear schedule, preserving any already-claimed amount. Rejects `total <= 0`, `duration_ledgers == 0`, or a `total` below the already-claimed amount with `InvalidAmount`. Adjusts `VestingReserved` by the change in outstanding liability. Bumps instance TTL. | `vesting_created(contributor, total, duration_ledgers, previous_claimed)` — `previous_claimed` is the preserved `claimed` amount, `0` on first creation |
@@ -53,7 +53,7 @@ payload is `()`. The table matches the event snapshot tests in `test.rs`.
 | `cycle_root_replaced` | `cycle_id, new_root, new_total_amount` | none | `challenge_and_replace_root` |
 | `claim_credited` | `contributor, cycle_id, amount` | none | `credit_claim` |
 | `withdrawn` | `contributor, balance` | none | `withdraw` |
-| `fixed_shares_configured` | none | `shares` (share list) | `configure_fixed_shares` |
+| `fixed_shares_configured` | `count, total_bps` | `shares` (share list) | `configure_fixed_shares` |
 | `fixed_distributed` | `address, share` | none | `distribute_fixed`, `admin_distribute_fixed` |
 | `vesting_created` | `contributor, total, duration_ledgers, previous_claimed` | none | `create_vesting` |
 | `vested_claimed` | `contributor, claimable` | none | `claim_vested` (only when amount > 0) |
@@ -78,6 +78,10 @@ Notes:
 - `vesting_created` carries `previous_claimed`: `0` on first creation, and the
   preserved `claimed` amount when an existing schedule is re-created, so
   indexers can see what was carried forward and the new total in one event.
+- `fixed_shares_configured` carries the computed recipient `count` and the
+  validated `total_bps` (always 10 000 on success) as topic fields; the data
+  payload remains the share list. A rejected configuration (sum != 10 000)
+  stores nothing and emits nothing.
 - `credit_claim` verifies the proof against the root **and** tracks
   `CycleClaimedTotal(cycle_id)`: cumulative claims may not exceed
   `total_amount`, so a root whose leaves sum higher than the posted total cannot

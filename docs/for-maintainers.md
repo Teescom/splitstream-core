@@ -43,7 +43,9 @@ Rules and gotchas:
   split list once configured — you can only replace it with another list that
   sums to 10 000.
 - The call overwrites the previous list in one write. Re-configuring is safe and
-  emits `fixed_shares_configured` with the new list.
+  emits `fixed_shares_configured(count, total_bps)` with the new list as the
+  data payload; `count` and `total_bps` are computed from the list, and a
+  rejected list (sum != 10 000) emits nothing.
 - `get_fixed_shares()` reads the current list. It returns an empty vector when
   the list was never configured.
 

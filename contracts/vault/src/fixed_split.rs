@@ -13,6 +13,11 @@ const BASIS_POINTS: i128 = 10_000;
 
 /// Validate and store the fixed share list. The basis-point values must sum
 /// to exactly 10_000.
+///
+/// Emits `fixed_shares_configured(count, total_bps)` with the share list as
+/// the data payload. `count` (`shares.len()`) and `total_bps` (the validated
+/// sum) are computed from the input list, never supplied by the caller. A
+/// rejected list (sum != 10_000) stores nothing and emits nothing.
 pub(crate) fn configure_fixed_shares(
     env: &Env,
     shares: &Vec<(Address, u32)>,
@@ -21,17 +26,22 @@ pub(crate) fn configure_fixed_shares(
     admin.require_auth();
     storage::bump_instance(env);
 
-    let mut sum: u64 = 0;
+    let mut total_bps: u64 = 0;
     for (_address, bps) in shares.iter() {
-        sum += u64::from(bps);
+        total_bps += u64::from(bps);
     }
-    if sum != 10_000 {
+    if total_bps != 10_000 {
         return Err(SplitStreamError::InvalidShareTotal);
     }
 
+    let count = shares.len();
     storage::set_fixed_shares(env, shares);
     env.events().publish(
-        (Symbol::new(env, EVENT_FIXED_SHARES_CONFIGURED),),
+        (
+            Symbol::new(env, EVENT_FIXED_SHARES_CONFIGURED),
+            count,
+            total_bps,
+        ),
         shares.clone(),
     );
     Ok(())
