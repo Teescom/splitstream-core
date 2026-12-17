@@ -115,7 +115,8 @@ Worked example: `total = 1_000`, `duration_ledgers = 100`, created at ledger
 
 Re-creating a schedule preserves `claimed` and resets `start_ledger` to the
 current ledger; `total` can never shrink below `claimed` (rejected with
-`InvalidAmount`). Example: after claiming `500`, an admin recreates a schedule
+`InvalidAmount`). The `vesting_created` event reports the preserved amount as
+`previous_claimed` (`0` on first creation). Example: after claiming `500`, an admin recreates a schedule
 with `total = 800`, `duration = 100`. The new schedule remembers `claimed =
 500`, starts at zero elapsed, and vests only `800 - 500 = 300` new stroops over
 its life; a `total` of `400` is rejected. A zero-duration schedule is rejected

@@ -12,7 +12,9 @@ use crate::types::{VestingData, EVENT_VESTED_CLAIMED, EVENT_VESTING_CREATED};
 ///
 /// Re-creating a schedule preserves `claimed` from any existing schedule so a
 /// re-created schedule can never let a contributor re-claim already-vested
-/// funds; only the total, start and duration change.
+/// funds; only the total, start and duration change. The `vesting_created`
+/// event reports the preserved amount as `previous_claimed` (`0` on first
+/// creation) alongside the new total and duration.
 pub(crate) fn create_vesting(
     env: &Env,
     contributor: &Address,
@@ -58,6 +60,7 @@ pub(crate) fn create_vesting(
             contributor.clone(),
             total,
             duration_ledgers,
+            existing_claimed,
         ),
         (),
     );

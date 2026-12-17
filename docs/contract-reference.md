@@ -22,7 +22,7 @@ through `Events::publish` with a topic tuple and a data payload; the payload is
 | `configure_fixed_shares` | admin | `shares: Vec<(Address, u32)>` | Validates and stores the basis-point share list. Rejects a sum other than 10 000 with `InvalidShareTotal`. Bumps instance TTL. | `fixed_shares_configured(shares)`; data payload is the share list, topic is the bare symbol |
 | `distribute_fixed` | oracle | `amount: i128` | Credits each recipient `amount * bps / 10_000`. Rejects `amount <= 0` with `InvalidAmount`. Empty share list is a no-op. Bumps instance TTL. | `fixed_distributed(address, share)` once per recipient |
 | `admin_distribute_fixed` | admin | `amount: i128` | Same body, event and errors as `distribute_fixed`; only the authorization differs. Bumps instance TTL. | `fixed_distributed(address, share)` once per recipient |
-| `create_vesting` | admin | `contributor: Address, total: i128, duration_ledgers: u32` | Creates or re-creates a linear schedule, preserving any already-claimed amount. Rejects `total <= 0`, `duration_ledgers == 0`, or a `total` below the already-claimed amount with `InvalidAmount`. Adjusts `VestingReserved` by the change in outstanding liability. Bumps instance TTL. | `vesting_created(contributor, total, duration_ledgers)` |
+| `create_vesting` | admin | `contributor: Address, total: i128, duration_ledgers: u32` | Creates or re-creates a linear schedule, preserving any already-claimed amount. Rejects `total <= 0`, `duration_ledgers == 0`, or a `total` below the already-claimed amount with `InvalidAmount`. Adjusts `VestingReserved` by the change in outstanding liability. Bumps instance TTL. | `vesting_created(contributor, total, duration_ledgers, previous_claimed)` — `previous_claimed` is the preserved `claimed` amount, `0` on first creation |
 | `claim_vested` | contributor | `contributor: Address` → `i128` | Transfers the newly vested amount directly, decreasing `VestingReserved` by the same amount. The formula is `vested = total * min(sequence - start_ledger, duration_ledgers) / duration_ledgers` with truncation toward zero; it pays directly, not into the pull-payment balance. Returns the amount claimed; `0` means nothing new has vested and is not an error. Bumps instance TTL. | `vested_claimed(contributor, claimable)`; none when the amount is 0 |
 | `request_sweep` | admin | `to: Address, amount: i128` | Registers or overwrites a sweep request, starting the 72h timelock. Rejects `amount <= 0` with `InvalidAmount`. Bumps instance TTL. | `sweep_requested(to, amount)` |
 | `execute_sweep` | admin | — | Transfers the requested amount to the destination and clears the request. Rejects an early call with `SweepNotReady`, and any amount above the vault's free funds (balance minus credited balances and vesting liability) with `InsufficientFreeFunds`. Bumps instance TTL. | `sweep_executed(to, amount)` |
@@ -55,7 +55,7 @@ payload is `()`. The table matches the event snapshot tests in `test.rs`.
 | `withdrawn` | `contributor, balance` | none | `withdraw` |
 | `fixed_shares_configured` | none | `shares` (share list) | `configure_fixed_shares` |
 | `fixed_distributed` | `address, share` | none | `distribute_fixed`, `admin_distribute_fixed` |
-| `vesting_created` | `contributor, total, duration_ledgers` | none | `create_vesting` |
+| `vesting_created` | `contributor, total, duration_ledgers, previous_claimed` | none | `create_vesting` |
 | `vested_claimed` | `contributor, claimable` | none | `claim_vested` (only when amount > 0) |
 | `sweep_requested` | `to, amount` | none | `request_sweep` |
 | `sweep_executed` | `to, amount` | none | `execute_sweep` |
@@ -75,6 +75,9 @@ Notes:
 
 - `deposit` and `withdraw` call the SEP-41 token contract's `transfer` through
   `MuxedAddress`.
+- `vesting_created` carries `previous_claimed`: `0` on first creation, and the
+  preserved `claimed` amount when an existing schedule is re-created, so
+  indexers can see what was carried forward and the new total in one event.
 - `credit_claim` verifies the proof against the root **and** tracks
   `CycleClaimedTotal(cycle_id)`: cumulative claims may not exceed
   `total_amount`, so a root whose leaves sum higher than the posted total cannot
